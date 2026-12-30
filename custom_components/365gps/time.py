@@ -46,14 +46,30 @@ async def async_setup_entry(
 class _365GPSPowerSavingTime(_365GPSEntity, TimeEntity):
     @property
     def native_value(self) -> time | None:
+        saving = self.coordinator.data[self._imei].saving
+
+        if saving is None:
+            return None
+
         return getattr(
-            self.coordinator.data[self._imei].saving,
+            saving,
             self.entity_description.key,
         )
 
     async def async_set_value(self, value: time):
-        LOGGER.debug(f"[{self._imei}] Setting {self.entity_description.key} to {value}")
         saving = self.coordinator.data[self._imei].saving
+
+        if saving is None:
+            LOGGER.warning(
+                "[%s] Power saving settings are not available",
+                self._imei,
+            )
+            return
+
+        LOGGER.debug(
+            f"[{self._imei}] Setting {self.entity_description.key} to {value}"
+        )
+
         setattr(saving, self.entity_description.key, value)
 
         await self.coordinator.api.set_sav(imei=self._imei, saving=saving)

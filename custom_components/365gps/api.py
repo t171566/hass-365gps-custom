@@ -1,3 +1,5 @@
+import logging
+LOGGER = logging.getLogger(__name__)
 import json
 import random
 from datetime import UTC, datetime, time
@@ -109,7 +111,7 @@ class _365GPSAPI:
         "Connection": "Keep-Alive",
         "Accept-Encoding": "gzip",
     }
-    ver = "1.41"
+    ver = "2.0"
     timeout = 5
 
     def __init__(self, username: str, password: str, session: aiohttp.ClientSession):
@@ -125,8 +127,7 @@ class _365GPSAPI:
 
     @property
     def ak(self) -> str:
-        seconds = int(datetime.now(UTC).timestamp()) - 1_658_000_000
-        return f"{seconds:x}{random.randint(50, 99)}"
+        return f"{int(datetime.now(UTC).timestamp() - datetime.fromisoformat('2022-07-16T19:33:20+00:00').timestamp()):x}70"
 
     @property
     def _common_params(self) -> dict[str, str]:
@@ -134,46 +135,95 @@ class _365GPSAPI:
             "ver": self.ver,
             "app": "wx",
             "ak": self.ak,
-            "hw": "iOS",
+            "hw": "web",
         }
 
+
     async def get_ilist(self) -> list[DeviceInfoType]:
-        if (
-            len(self.username) == 15
-            and self.username.isascii()
-            and self.username.isdigit()
-        ):
-            endpoint = "wx_ilist.php"
-            login = {"imei": self.username}
-        else:
-            endpoint = "wx_mlist.php"
-            login = {"login": self.username}
+        host = "www.topin.hk"
+
+        params = [
+            ("typ", "2"),
+            ("imei", self.username),
+            ("pw", self.password),
+            ("exp", "1"),
+            ("tm", "samsung-31 SM-N975F de_DE_M2"),
+            ("mtype", "2"),
+            ("ak", self.ak),
+            ("hw", "apk"),
+            ("ver", "7.15"),
+            ("app", "365g"),
+            ("lang", "eng"),
+            ("zone", f"1-{datetime.now().strftime('%Y%m%d-%H%M%S')}"),
+            ("exp", "1"),
+        ]
 
         coro = self._session.get(
-            f"https://{self._host}/{endpoint}",
-            params=dict(
-                **self._common_params,
-                **login,
-                pw=self.password,
-            ),
+            f"https://{host}/api_ilist.php",
+            params=params,
             headers=self.app_api_headers,
             timeout=self.timeout,
         )
+
         async with coro as response:
             response.raise_for_status()
             try:
-                return decode_content(await response.content.read())
+                data = decode_content(await response.content.read())
+
+                if not isinstance(data, list):
+                    raise IntegrationError(
+                        "Unexpected response format from 365GPS"
+                    )
+
+                return data
+
             except Exception as exc:
                 raise IntegrationError("Error getting ilist") from exc
+
+    async def get_route(self, start: str, end: str):
+        host = "www.topin.hk"
+
+        params = [
+            ("typ", "2"),
+            ("imei", self.username),
+            ("sd", start),
+            ("ed", end),
+            ("tm", "samsung-31 SM-N975F de_DE_M2"),
+            ("mtype", "2"),
+            ("ak", self.ak),
+            ("hw", "apk"),
+            ("ver", "7.15"),
+            ("app", "365g"),
+            ("lang", "eng"),
+            ("zone", f"1-{datetime.now().strftime('%Y%m%d-%H%M%S')}"),
+        ]
+
+        coro = self._session.get(
+            f"https://{host}/api_route.php",
+            params=params,
+            headers=self.app_api_headers,
+            timeout=self.timeout,
+        )
+
+        async with coro as response:
+            response.raise_for_status()
+            try:
+                data = decode_content(await response.content.read())
+
+                if not isinstance(data, list):
+                    raise IntegrationError(
+                        "Unexpected route response format from 365GPS"
+                    )
+
+                return data
+
+            except Exception as exc:
+                raise IntegrationError("Error getting route history") from exc
 
     async def shutdown(self, imei: str) -> ResultType:
         coro = self._session.post(
             f"https://{self._host}/api_req.php",
-            params=dict(
-                **self._common_params,
-                imei=imei,
-                req="49",
-            ),
+            params=dict(**self._common_params, imei=imei, req="49"),
             headers=self.app_api_headers,
             timeout=self.timeout,
         )
@@ -187,11 +237,7 @@ class _365GPSAPI:
     async def reboot(self, imei: str) -> ResultType:
         coro = self._session.post(
             f"https://{self._host}/api_req.php",
-            params=dict(
-                **self._common_params,
-                imei=imei,
-                req="48",
-            ),
+            params=dict(**self._common_params, imei=imei, req="48"),
             headers=self.app_api_headers,
             timeout=self.timeout,
         )
@@ -205,11 +251,7 @@ class _365GPSAPI:
     async def set_led(self, imei: str, value: bool) -> ResultType:
         coro = self._session.post(
             f"https://{self._host}/api_req.php",
-            params=dict(
-                **self._common_params,
-                imei=imei,
-                req=str(44 + int(value)),
-            ),
+            params=dict(**self._common_params, imei=imei, req=str(44 + int(value))),
             headers=self.app_api_headers,
             timeout=self.timeout,
         )
@@ -223,11 +265,7 @@ class _365GPSAPI:
     async def set_speaker(self, imei: str, value: bool) -> ResultType:
         coro = self._session.post(
             f"https://{self._host}/api_req.php",
-            params=dict(
-                **self._common_params,
-                imei=imei,
-                req=str(50 + int(value)),
-            ),
+            params=dict(**self._common_params, imei=imei, req=str(50 + int(value))),
             headers=self.app_api_headers,
             timeout=self.timeout,
         )
@@ -239,14 +277,9 @@ class _365GPSAPI:
                 raise IntegrationError("Error setting speaker") from exc
 
     async def set_find(self, imei: str, value: bool) -> ResultType:
-        coro = self._session.get(
-            f"https://{self._host}/wx_find.php",
-            params=dict(
-                **self._common_params,
-                pw=self.password,
-                imei=imei,
-                status=str(int(value)),
-            ),
+        coro = self._session.post(
+            f"https://{self._host}/api_find.php",
+            params=dict(**self._common_params, imei=imei, status=str(int(value))),
             headers=self.app_api_headers,
             timeout=self.timeout,
         )
@@ -258,30 +291,25 @@ class _365GPSAPI:
                 raise IntegrationError("Error setting find") from exc
 
     async def get_sav(self, imei: str) -> list[SavingType]:
-        coro = self._session.get(
+        coro = self._session.post(
             f"https://{self._host}/wx_sav.php",
-            params=dict(
-                **self._common_params,
-                imei=imei,
-            ),
+            params=dict(**self._common_params, imei=imei),
             headers=self.app_api_headers,
             timeout=self.timeout,
         )
         async with coro as response:
             response.raise_for_status()
             try:
-                return decode_content(await response.content.read())
+                data = decode_content(await response.content.read())
+                return data
+
             except Exception as exc:
                 raise IntegrationError("Error getting sav") from exc
 
     async def set_sav(self, imei: str, saving: str | Saving) -> tuple[str, ResultType]:
         coro = self._session.post(
             f"https://{self._host}/api_sav.php",
-            params=dict(
-                **self._common_params,
-                imei=imei,
-                msg=str(saving),
-            ),
+            params=dict(**self._common_params, imei=imei, msg=str(saving)),
             headers=self.app_api_headers,
             timeout=self.timeout,
         )
@@ -293,14 +321,9 @@ class _365GPSAPI:
                 raise IntegrationError("Error setting sav") from exc
 
     async def set_utime(self, imei: str, value: int) -> ResultType:
-        coro = self._session.get(
-            f"https://{self._host}/wx_utime.php",
-            params=dict(
-                **self._common_params,
-                pw=self.password,
-                imei=imei,
-                sec=str(value),
-            ),
+        coro = self._session.post(
+            f"https://{self._host}/api_utime.php",
+            params=dict(**self._common_params, imei=imei, sec=str(value)),
             headers=self.app_api_headers,
             timeout=self.timeout,
         )
@@ -313,15 +336,9 @@ class _365GPSAPI:
 
     async def get_notifications(self, since: Optional[datetime] = None) -> list[None]:
         sd = "null" if since is None else since.strftime("%Y-%m-%d %H:%M:%S")
-        coro = self._session.get(
+        coro = self._session.post(
             f"https://{self._host}/wx_cwt.php",
-            params=dict(
-                **self._common_params,
-                pw=self.password,
-                imei=self.username,
-                chat="2",
-                sd=sd,
-            ),
+            params=dict(**self._common_params, imei=self.username, chat="2", sd=sd),
             headers=self.app_api_headers,
             timeout=self.timeout,
         )
@@ -333,14 +350,9 @@ class _365GPSAPI:
                 raise IntegrationError("Error getting sav") from exc
 
     async def clear_notifications(self) -> ResultType:
-        coro = self._session.get(
-            f"https://{self._host}/wx_dalert.php",
-            params=dict(
-                **self._common_params,
-                pw=self.password,
-                imei=self.username,
-                req="2",
-            ),
+        coro = self._session.post(
+            f"https://{self._host}/api_dalert.php",
+            params=dict(**self._common_params, imei=self.username, req="2"),
             headers=self.app_api_headers,
             timeout=self.timeout,
         )

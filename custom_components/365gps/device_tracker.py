@@ -1,6 +1,9 @@
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+
+from homeassistant.components.device_tracker import TrackerEntityDescription
 
 from .const import DOMAIN, LocationSource
 from .coordinator import _365GPSEntity
@@ -24,12 +27,41 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     coordinator: _365GPSDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities(
-        [
-            GPSDeviceTracker(coordinator, imei, coordinator.device_tracker_description)
-            for imei in coordinator.data.keys()
-        ],
-    )
+
+    entities = []
+
+    for imei in coordinator.data.keys():
+        entities.append(
+            GPSDeviceTracker(
+                coordinator, imei, coordinator.device_tracker_description
+            )
+        )
+
+        entities.append(
+            FilteredGPSDeviceTracker(
+                coordinator,
+                imei,
+                TrackerEntityDescription(
+                    key="device_tracker_gps",
+                    name="GPS",
+                ),
+                LocationSource.GPS,
+            )
+        )
+
+        entities.append(
+            FilteredGPSDeviceTracker(
+                coordinator,
+                imei,
+                TrackerEntityDescription(
+                    key="device_tracker_lbs",
+                    name="LBS",
+                ),
+                LocationSource.LBS,
+            )
+        )
+
+    async_add_entities(entities)
 
 
 class GPSDeviceTracker(_365GPSEntity, TrackerEntity):
@@ -39,25 +71,17 @@ class GPSDeviceTracker(_365GPSEntity, TrackerEntity):
 
     @property
     def latitude(self) -> float | None:
-        if (
-            self.coordinator.data[self._imei].location_source == LocationSource.LBS
-            and self.coordinator.data[self._imei].ignore_lbs
-        ):
+        data = self.coordinator.data[self._imei]
+        if data.location_source == LocationSource.LBS and data.ignore_lbs:
             return None
-        return self.coordinator.data[self._imei].latitude
+        return data.latitude
 
     @property
     def longitude(self) -> float | None:
-        if (
-            self.coordinator.data[self._imei].location_source == LocationSource.LBS
-            and self.coordinator.data[self._imei].ignore_lbs
-        ):
+        data = self.coordinator.data[self._imei]
+        if data.location_source == LocationSource.LBS and data.ignore_lbs:
             return None
-        return self.coordinator.data[self._imei].longitude
-
-    @property
-    def battery_level(self) -> float:
-        return self.coordinator.data[self._imei].battery_level
+        return data.longitude
 
     @property
     def source_type(self) -> LocationSource:
@@ -85,3 +109,51 @@ class GPSDeviceTracker(_365GPSEntity, TrackerEntity):
             "sw_version": data.sw_version,
             "hw_version": data.hw_version,
         }
+
+
+class FilteredGPSDeviceTracker(GPSDeviceTracker):
+    def __init__(
+        self,
+        coordinator,
+        imei,
+        entity_description,
+        source: LocationSource,
+    ):
+        super().__init__(coordinator, imei, entity_description)
+        self._source_filter = source
+        self._attr_name = (
+            f"{coordinator.data[imei].name} "
+            f"{'GPS' if source == LocationSource.GPS else 'LBS'}"
+        )
+
+    @property
+    def latitude(self) -> float | None:
+        data = self.coordinator.data[self._imei]
+
+        if data.location_source != self._source_filter:
+            return None
+
+        if self._source_filter == LocationSource.LBS and data.ignore_lbs:
+            return None
+
+        return data.latitude
+
+    @property
+    def longitude(self) -> float | None:
+        data = self.coordinator.data[self._imei]
+
+        if data.location_source != self._source_filter:
+            return None
+
+        if self._source_filter == LocationSource.LBS and data.ignore_lbs:
+            return None
+
+        return data.longitude
+
+    @property
+    def source_type(self) -> LocationSource:
+        return self._source_filter
+
+    @property
+    def location_accuracy(self) -> int:
+        return 10 if self._source_filter == LocationSource.GPS else 100

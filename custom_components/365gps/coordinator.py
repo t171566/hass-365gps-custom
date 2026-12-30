@@ -19,6 +19,8 @@ from homeassistant.const import (
     UnitOfTime,
 )
 from homeassistant.helpers.entity import DeviceInfo, EntityDescription
+from homeassistant.helpers.storage import Store
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
     DataUpdateCoordinator,
@@ -59,7 +61,7 @@ class DeviceData:
     led: bool
     speaker: bool
 
-    saving: Saving
+    saving: Optional[Saving]
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -214,9 +216,198 @@ class _365GPSDataUpdateCoordinator(DataUpdateCoordinator):
         )
         self.api = api
 
+        self.route_store = Store(
+            hass,
+            1,
+            f"{DOMAIN}_{api.username}_routes",
+        )
+        self.route_history = {}
+        self.route_selected_date = None
+        self.route_selected_source = "GPS"
+        self.route_selected_route = "all"
+        self._route_update_unsub = None
+        
+
+    async def async_load_route_history(self) -> None:
+        stored_data = await self.route_store.async_load()
+
+        if isinstance(stored_data, dict):
+            self.route_history = stored_data
+        else:
+            self.route_history = {}
+
+
+        dates = sorted(self.route_history.keys(), reverse=True)
+
+        if dates:
+            self.route_selected_date = dates[0]
+
+
+    def async_start_route_updates(self) -> None:
+        if self._route_update_unsub is None:
+            self._route_update_unsub = async_track_time_interval(
+                self.hass,
+                self._async_update_route_history,
+                timedelta(minutes=5),
+            )
+
+    def async_stop_route_updates(self) -> None:
+        if self._route_update_unsub is not None:
+            self._route_update_unsub()
+            self._route_update_unsub = None
+
+    def get_route_history(
+        self,
+        day: str,
+        source: str = "all",
+    ) -> list[dict]:
+        points = self.route_history.get(day, [])
+
+        if source == "all":
+            return list(points)
+
+        return [
+            point
+            for point in points
+            if point.get("source") == source.upper()
+        ]
+
+
+
+    async def _async_update_route_history(self, now=None) -> None:
+        from datetime import timezone
+        from homeassistant.util import dt as dt_util
+
+        try:
+            local_now = dt_util.now()
+
+            start_local = local_now.replace(
+                hour=0,
+                minute=0,
+                second=0,
+                microsecond=0,
+            )
+            end_local = start_local + timedelta(days=1) - timedelta(seconds=1)
+
+            start_utc = dt_util.as_utc(start_local).replace(tzinfo=None)
+            end_utc = dt_util.as_utc(end_local).replace(tzinfo=None)
+
+            route_data = await self.api.get_route(
+                start_utc.strftime("%Y-%m-%d %H:%M:%S"),
+                end_utc.strftime("%Y-%m-%d %H:%M:%S"),
+            )
+
+            if not isinstance(route_data, list):
+                return
+
+            day_key = local_now.date().isoformat()
+
+            existing_points = self.route_history.get(day_key, [])
+            points_by_key = {}
+
+            for point in existing_points:
+                if isinstance(point, dict):
+                    key = (
+                        point.get("timestamp"),
+                        point.get("source"),
+                        point.get("latitude"),
+                        point.get("longitude"),
+                    )
+                    points_by_key[key] = point
+
+            for point in route_data:
+                if not isinstance(point, dict):
+                    continue
+
+                gps_value = point.get("gps")
+                if not isinstance(gps_value, str):
+                    continue
+
+                parts = gps_value.split(",")
+
+                if len(parts) < 11:
+                    continue
+
+                if parts[2] == "1":
+                    source = "GPS"
+                elif parts[2] == "2":
+                    source = "LBS"
+                else:
+                    continue
+
+                try:
+                    timestamp_utc = datetime.strptime(
+                        parts[0],
+                        "%Y-%m-%d %H:%M:%S",
+                    ).replace(tzinfo=timezone.utc)
+
+                    timestamp_local = dt_util.as_local(
+                        timestamp_utc
+                    )
+
+                    latitude = float(parts[5])
+                    longitude = float(parts[6])
+
+                    if not (-90 <= latitude <= 90):
+                        continue
+
+                    if not (-180 <= longitude <= 180):
+                        continue
+
+                except (ValueError, IndexError):
+                    continue
+
+                saved_point = {
+                    "timestamp": timestamp_local.isoformat(),
+                    "source": source,
+                    "latitude": latitude,
+                    "longitude": longitude,
+                }
+
+                key = (
+                    saved_point["timestamp"],
+                    source,
+                    latitude,
+                    longitude,
+                )
+
+                points_by_key[key] = saved_point
+
+            self.route_history[day_key] = list(points_by_key.values())
+
+            if not getattr(self, "route_selected_date", None):
+                self.route_selected_date = day_key
+
+            if not hasattr(self, "route_selected_source"):
+                self.route_selected_source = "all"
+
+            cutoff = (
+                local_now.date() - timedelta(days=29)
+            ).isoformat()
+
+            self.route_history = {
+                day: points
+                for day, points in self.route_history.items()
+                if day >= cutoff
+            }
+
+            await self.route_store.async_save(self.route_history)
+
+            LOGGER.warning(
+                "365GPS Routenspeicherung: Datum=%s, Punkte=%s",
+                day_key,
+                len(self.route_history[day_key]),
+            )
+
+        except Exception:
+            LOGGER.exception("365GPS Routenspeicherung fehlgeschlagen")
+
     async def get_device_data(self) -> dict[str, DeviceData]:
         raw_devices = await self.api.get_ilist()
+        
+
         devices = {}
+
 
         for raw_device in raw_devices:
             imei = raw_device["imei"]
@@ -225,8 +416,11 @@ class _365GPSDataUpdateCoordinator(DataUpdateCoordinator):
             version = raw_device["ver"].split(";")[0]
 
             gps_parts = raw_device["gps"].split(",")
+
+
+
             update_time = gps_parts[0]
-            direction = int(gps_parts[4]) or None
+            direction = int(gps_parts[4]) if gps_parts[4] != "" else None
             lat_google = float(gps_parts[5])
             lng_google = float(gps_parts[6])
             altitude = int(gps_parts[7]) or None
@@ -235,11 +429,8 @@ class _365GPSDataUpdateCoordinator(DataUpdateCoordinator):
                 update_time + "+00:00",
                 "%Y-%m-%d %H:%M:%S%z",
             )
-            speed = (
-                int(raw_device["speed"])
-                if raw_device["speed"] is not None
-                else raw_device["speed"]
-            )
+            speed_value = raw_device.get("speed")
+            speed = int(speed_value) if speed_value not in (None, "") else None
             status = "Offline" if raw_device["log"].startswith("OUT") else "Static"
             status = "Moving" if speed else status
 
@@ -257,7 +448,18 @@ class _365GPSDataUpdateCoordinator(DataUpdateCoordinator):
             led = bool((_onoff >> 0) & 1)
             speaker = bool((_onoff >> 1) & 1)
 
-            saving = await self.api.get_sav(imei)
+            saving_data = await self.api.get_sav(imei)
+            saving_value = None
+
+            if isinstance(saving_data, list) and saving_data:
+                if isinstance(saving_data[0], dict):
+                    saving_value = saving_data[0].get("saving")
+
+            saving_config = (
+                Saving(saving_value)
+                if isinstance(saving_value, str) and len(saving_value) >= 26
+                else None
+            )
 
             devices[imei] = DeviceData(
                 name=name,
@@ -279,7 +481,7 @@ class _365GPSDataUpdateCoordinator(DataUpdateCoordinator):
                 update_interval=update_interval,
                 led=led,
                 speaker=speaker,
-                saving=Saving(saving[0]["saving"]),
+                saving=saving_config,
             )
             LOGGER.debug(devices[imei])
 

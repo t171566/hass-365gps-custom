@@ -114,19 +114,34 @@ class FindSwitch(_365GPSEntity, SwitchEntity):
 
 class PowerSavingSwitch(_365GPSEntity, SwitchEntity):
     @property
-    def is_on(self) -> bool:
-        return self.coordinator.data[self._imei].saving.power_saving
-
-    async def async_turn_on(self):
-        LOGGER.debug(f"Setting {self.entity_description.key} ON")
+    def is_on(self) -> bool | None:
         saving = self.coordinator.data[self._imei].saving
+
+        if saving is None:
+            return None
+
+        return saving.power_saving
+        
+    async def async_turn_on(self):
+        saving = self.coordinator.data[self._imei].saving
+
+        if saving is None:
+            LOGGER.warning("Power saving settings are not available")
+            return
+
+        LOGGER.debug(f"Setting {self.entity_description.key} ON")
         saving.power_saving = True
         await self.coordinator.api.set_sav(imei=self._imei, saving=saving)
         await self.coordinator.async_request_refresh()
-
+        
     async def async_turn_off(self):
-        LOGGER.debug(f"Setting {self.entity_description.key} OFF")
         saving = self.coordinator.data[self._imei].saving
+
+        if saving is None:
+            LOGGER.warning("Power saving settings are not available")
+            return
+
+        LOGGER.debug(f"Setting {self.entity_description.key} OFF")
         saving.power_saving = False
         await self.coordinator.api.set_sav(imei=self._imei, saving=saving)
         await self.coordinator.async_request_refresh()
@@ -134,23 +149,37 @@ class PowerSavingSwitch(_365GPSEntity, SwitchEntity):
 
 class RemoteSwitch(_365GPSEntity, SwitchEntity):
     @property
-    def is_on(self) -> bool:
-        return self.coordinator.data[self._imei].saving.remote
-
-    async def async_turn_on(self):
-        LOGGER.debug(f"Setting {self.entity_description.key} ON")
+    def is_on(self) -> bool | None:
         saving = self.coordinator.data[self._imei].saving
+
+        if saving is None:
+            return None
+
+        return saving.remote
+        
+    async def async_turn_on(self):
+        saving = self.coordinator.data[self._imei].saving
+
+        if saving is None:
+            LOGGER.warning("Remote settings are not available")
+            return
+
+        LOGGER.debug(f"Setting {self.entity_description.key} ON")
         saving.remote = True
         await self.coordinator.api.set_sav(imei=self._imei, saving=saving)
         await self.coordinator.async_request_refresh()
 
     async def async_turn_off(self):
-        LOGGER.debug(f"Setting {self.entity_description.key} OFF")
         saving = self.coordinator.data[self._imei].saving
+
+        if saving is None:
+            LOGGER.warning("Remote settings are not available")
+            return
+
+        LOGGER.debug(f"Setting {self.entity_description.key} OFF")
         saving.remote = False
         await self.coordinator.api.set_sav(imei=self._imei, saving=saving)
         await self.coordinator.async_request_refresh()
-
 
 class IgnoreLBSSwitch(_365GPSEntity, SwitchEntity):
     @property

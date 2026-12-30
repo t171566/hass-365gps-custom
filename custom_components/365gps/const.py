@@ -1,7 +1,15 @@
 from enum import StrEnum
 
 DOMAIN = "365gps"
-PLATFORMS = ["device_tracker", "sensor", "number", "button", "switch", "time"]
+PLATFORMS = [
+    "device_tracker",
+    "sensor",
+    "number",
+    "button",
+    "switch",
+    "time",
+    "select",
+]
 DATA_UPDATE_INTERVAL = 10
 
 IS_DEMO_KEY = "Is demo?"

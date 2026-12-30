@@ -48,7 +48,10 @@ class GPSConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             api = _365GPSAPI(
                 username=username,
                 password=password,
-                session=async_create_clientsession(self.hass),
+                session=async_create_clientsession(
+                    self.hass,
+                    verify_ssl=False,
+                ),
             )
             await api.get_ilist()
 
