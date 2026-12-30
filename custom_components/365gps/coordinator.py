@@ -393,7 +393,7 @@ class _365GPSDataUpdateCoordinator(DataUpdateCoordinator):
 
             await self.route_store.async_save(self.route_history)
 
-            LOGGER.warning(
+            LOGGER.info(
                 "365GPS Routenspeicherung: Datum=%s, Punkte=%s",
                 day_key,
                 len(self.route_history[day_key]),
