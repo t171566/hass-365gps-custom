@@ -1,0 +1,23 @@
+get_route_history:
+  name: Get route history
+  description: Retrieves the stored route history for a selected date.
+  fields:
+    date:
+      name: Date
+      description: Date for which the route history is requested (YYYY-MM-DD).
+      required: true
+      example: "2026-12-30"
+      selector:
+        text:
+    source:
+      name: Source
+      description: Select GPS, LBS, or all route points.
+      required: false
+      default: all
+      example: GPS
+      selector:
+        select:
+          options:
+            - all
+            - GPS
+            - LBS
